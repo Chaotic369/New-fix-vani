@@ -53,6 +53,25 @@ private class VignetteDrawable(private val pad: Float) : android.graphics.drawab
     @Deprecated("Deprecated in Java") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
 }
 
+/** Soft accent glow along all four screen edges; shown while Vani speaks. */
+private class EdgeGlowDrawable(private val color: Int, private val depth: Float) : android.graphics.drawable.Drawable() {
+    private val p = android.graphics.Paint()
+    override fun draw(c: android.graphics.Canvas) {
+        val b = bounds; if (b.isEmpty) return
+        val l = b.left.toFloat(); val t = b.top.toFloat(); val r = b.right.toFloat(); val bt = b.bottom.toFloat()
+        val strong = androidx.core.graphics.ColorUtils.setAlphaComponent(color, 0xB8)
+        val none = androidx.core.graphics.ColorUtils.setAlphaComponent(color, 0)
+        val clamp = android.graphics.Shader.TileMode.CLAMP
+        p.shader = android.graphics.LinearGradient(0f, t, 0f, t + depth, strong, none, clamp); c.drawRect(l, t, r, t + depth, p)
+        p.shader = android.graphics.LinearGradient(0f, bt, 0f, bt - depth, strong, none, clamp); c.drawRect(l, bt - depth, r, bt, p)
+        p.shader = android.graphics.LinearGradient(l, 0f, l + depth, 0f, strong, none, clamp); c.drawRect(l, t, l + depth, bt, p)
+        p.shader = android.graphics.LinearGradient(r, 0f, r - depth, 0f, strong, none, clamp); c.drawRect(r - depth, t, r, bt, p)
+    }
+    override fun setAlpha(alpha: Int) {}
+    override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
+    @Deprecated("Deprecated in Java") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+}
+
 class OverlayManager(private val ctx: Context) {
     private val main = Handler(Looper.getMainLooper())
     private var svc: VaniAccessibilityService? = null
@@ -66,6 +85,7 @@ class OverlayManager(private val ctx: Context) {
     private var dragTarget: TextView? = null
     private val accent: Int get() = runCatching { androidx.core.graphics.ColorUtils.blendARGB(Color.parseColor(VaniApp.get(ctx).latestPrefs.accent), Color.BLACK, 0.45f) }.getOrDefault(Color.parseColor("#5B21B6"))
     @Volatile private var accentLight = Color.parseColor("#F0ABFC")
+    @Volatile private var liveAccent = Color.parseColor("#E879F9")
     companion object { const val ORB_IDLE = 0; const val ORB_LISTENING = 1; const val ORB_SPEAKING = 2; const val ORB_WORKING = 3 }
 
     fun attach(s: VaniAccessibilityService) { svc = s }
@@ -137,7 +157,7 @@ class OverlayManager(private val ctx: Context) {
         val acc = runCatching { Color.parseColor(VaniApp.get(ctx).latestPrefs.accent) }.getOrDefault(Color.parseColor("#E879F9"))
         val accDark = androidx.core.graphics.ColorUtils.blendARGB(acc, Color.BLACK, 0.45f)
         val accHi = androidx.core.graphics.ColorUtils.blendARGB(acc, Color.WHITE, 0.25f)
-        accentLight = accHi; orb.accent = acc
+        accentLight = accHi; orb.accent = acc; liveAccent = acc
         val capW = minOf(dm.widthPixels - small - endX - dp(14) - pad, dp(180))
         val tv = TextView(c).apply {
             text = "Connecting…"; setTextColor(Color.parseColor("#F8F5FF")); textSize = style.text * 0.85f; maxLines = 8
@@ -185,12 +205,11 @@ class OverlayManager(private val ctx: Context) {
                                         setColor(Color.BLACK)
                                         setAlpha(style.opacity.coerceIn(0, 100) * 255 / 100)
                                     }
-            addView(orb, LinearLayout.LayoutParams(big, big))
+            addView(orb, LinearLayout.LayoutParams(small, small))
             addView(cap, LinearLayout.LayoutParams(capW, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(4) })
         }
         val p = lp(Gravity.TOP or Gravity.START, 0).apply {
-            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE   // pass touches through while it is large
-            x = (dm.widthPixels - big) / 2 - pad; y = (dm.heightPixels - big) / 2 - pad
+            x = endX - pad; y = endY - pad
         }
         val startX = p.x; val startY = p.y
         // drag + tap on the orb once it is small
@@ -212,7 +231,7 @@ class OverlayManager(private val ctx: Context) {
                         if (on != targetOn) {
                             targetOn = on
                             target.animate().scaleX(if (on) 1.3f else 1f).scaleY(if (on) 1.3f else 1f).setDuration(120).start()
-                            (target.background as? GradientDrawable)?.setColor(if (on) acc else androidx.core.graphics.ColorUtils.setAlphaComponent(accDark, 0xE6))
+                            (target.background as? GradientDrawable)?.setColor(if (on) liveAccent else androidx.core.graphics.ColorUtils.setAlphaComponent(androidx.core.graphics.ColorUtils.blendARGB(liveAccent, Color.BLACK, 0.45f), 0xE6))
                         }
                     }
                 }
@@ -225,6 +244,10 @@ class OverlayManager(private val ctx: Context) {
             }; true
         }
         runCatching { wm()?.addView(root, p); liveView = root; liveText = tv; liveOrb = orb; liveCap = cap } .onFailure { return@post }
+        root.alpha = 1f
+        cap.visibility = View.VISIBLE
+        cap.alpha = 1f
+        return@post
 
         // 1) fade in (orb grows slightly), 2) hold, 3) shrink + glide to the corner, 4) caption fades in
         val calm = Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
@@ -286,16 +309,39 @@ class OverlayManager(private val ctx: Context) {
         } else tv.text = text
     }
     /** 0 connecting / idle, 1 listening, 2 speaking, 3 working. */
-    fun setLiveMode(m: Int) { liveOrb?.mode = m }
+    fun setLiveMode(m: Int) {
+        liveOrb?.mode = m
+        main.post { if (m == ORB_SPEAKING && liveView != null) showEdgeGlow() else hideEdgeGlow() }
+    }
+    private var edgeGlow: View? = null
+    private fun showEdgeGlow() {
+        if (edgeGlow != null || !canDraw()) return
+        val v = View(svc ?: ctx).apply { background = EdgeGlowDrawable(liveAccent, dp(70).toFloat()); alpha = 0f }
+        val glp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            if (svc != null) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT
+        )
+        if (runCatching { wm()?.addView(v, glp) }.isSuccess) { edgeGlow = v; v.animate().alpha(1f).setDuration(250).start() }
+    }
+    private fun hideEdgeGlow() {
+        val v = edgeGlow ?: return
+        edgeGlow = null
+        v.animate().cancel()
+        runCatching { wm()?.removeView(v) }
+    }
         /** Recolour a running Live overlay when the accent changes in Settings. */
         fun refreshAccent(hex: String) = main.post {
             val c = runCatching { Color.parseColor(hex) }.getOrNull() ?: return@post
             accentLight = androidx.core.graphics.ColorUtils.blendARGB(c, Color.WHITE, 0.25f)
+            liveAccent = c
             liveOrb?.accent = c
+            LiveStatus.text.value.takeIf { it.isNotBlank() }?.let { drawLive(it) }
+            if (edgeGlow != null) edgeGlow?.background = EdgeGlowDrawable(c, dp(70).toFloat())
         }
     /** Audio level 0..1 from the microphone or Vani's voice, any thread. */
     fun pushLiveLevel(l: Float) { liveOrb?.push(l) }
-    private fun removeLiveNow() { removeDragTarget(); liveView?.let { v -> v.animate().cancel(); runCatching { wm()?.removeView(v) } }; liveView = null; liveText = null; liveOrb = null; liveCap = null }
+    private fun removeLiveNow() { hideEdgeGlow(); removeDragTarget(); liveView?.let { v -> v.animate().cancel(); runCatching { wm()?.removeView(v) } }; liveView = null; liveText = null; liveOrb = null; liveCap = null }
     fun hideLive() { LiveStatus.text.value = ""; hideLiveView() }
 
     private fun hideLiveView() = main.post {
