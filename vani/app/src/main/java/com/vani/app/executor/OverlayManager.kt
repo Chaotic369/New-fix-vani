@@ -59,13 +59,16 @@ private class EdgeGlowDrawable(private val color: Int, private val depth: Float)
     override fun draw(c: android.graphics.Canvas) {
         val b = bounds; if (b.isEmpty) return
         val l = b.left.toFloat(); val t = b.top.toFloat(); val r = b.right.toFloat(); val bt = b.bottom.toFloat()
-        val strong = androidx.core.graphics.ColorUtils.setAlphaComponent(color, 0xB8)
-        val none = androidx.core.graphics.ColorUtils.setAlphaComponent(color, 0)
         val clamp = android.graphics.Shader.TileMode.CLAMP
-        p.shader = android.graphics.LinearGradient(0f, t, 0f, t + depth, strong, none, clamp); c.drawRect(l, t, r, t + depth, p)
-        p.shader = android.graphics.LinearGradient(0f, bt, 0f, bt - depth, strong, none, clamp); c.drawRect(l, bt - depth, r, bt, p)
-        p.shader = android.graphics.LinearGradient(l, 0f, l + depth, 0f, strong, none, clamp); c.drawRect(l, t, l + depth, bt, p)
-        p.shader = android.graphics.LinearGradient(r, 0f, r - depth, 0f, strong, none, clamp); c.drawRect(r - depth, t, r, bt, p)
+        val peak = 0x6A
+        val pos = floatArrayOf(0f, 0.2f, 0.4f, 0.6f, 0.8f, 1f)
+        val fall = floatArrayOf(1f, 0.57f, 0.28f, 0.10f, 0.02f, 0f)
+        val cols = IntArray(6) { androidx.core.graphics.ColorUtils.setAlphaComponent(color, (peak * fall[it]).toInt()) }
+        p.isAntiAlias = true
+        p.shader = android.graphics.LinearGradient(0f, t, 0f, t + depth, cols, pos, clamp); c.drawRect(l, t, r, t + depth, p)
+        p.shader = android.graphics.LinearGradient(0f, bt, 0f, bt - depth, cols, pos, clamp); c.drawRect(l, bt - depth, r, bt, p)
+        p.shader = android.graphics.LinearGradient(l, 0f, l + depth, 0f, cols, pos, clamp); c.drawRect(l, t, l + depth, bt, p)
+        p.shader = android.graphics.LinearGradient(r, 0f, r - depth, 0f, cols, pos, clamp); c.drawRect(r - depth, t, r, bt, p)
     }
     override fun setAlpha(alpha: Int) {}
     override fun setColorFilter(cf: android.graphics.ColorFilter?) {}

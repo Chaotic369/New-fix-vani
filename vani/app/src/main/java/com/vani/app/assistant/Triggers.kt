@@ -511,6 +511,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                     val n = rec.read(chunk, 0, chunk.size)
                     if (n < 0) break
                     if (n == 0) continue
+                    if (System.currentTimeMillis() < playingUntil) continue
                     app.overlay.pushLiveLevel(rmsOf(chunk, n))
                     val b64 = Base64.encodeToString(chunk, 0, n, Base64.NO_WRAP)
                     ws?.send("""{"realtimeInput":{"audio":{"data":"$b64","mimeType":"audio/pcm;rate=16000"}}}""")
@@ -536,12 +537,20 @@ When you finish a task, say so in one short sentence. If the user says stop or g
             if (!external) {
                 val want = if (voiceOut == "earpiece") android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE else android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
                 outs.firstOrNull { it.type == want }?.let { t.setPreferredDevice(it) }
+                if (voiceOut != "earpiece") {
+                    am.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
+                    if (android.os.Build.VERSION.SDK_INT >= 31) {
+                        am.availableCommunicationDevices.firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }?.let { am.setCommunicationDevice(it) }
+                    } else {
+                        @Suppress("DEPRECATION") am.isSpeakerphoneOn = true
+                    }
+                }
             }
         }
         t.play()
         val q = playQueue
         playJob = scope.launch(Dispatchers.IO) {
-            try { for (c in q) { t.write(c, 0, c.size); app.overlay.pushLiveLevel(rmsOf(c, c.size)) } } finally { runCatching { t.stop() }; t.release() }
+            try { for (c in q) { t.write(c, 0, c.size); playingUntil = System.currentTimeMillis() + 700L; app.overlay.pushLiveLevel(rmsOf(c, c.size)) } } finally { playingUntil = 0L; runCatching { t.stop() }; t.release() }
         }
     }
 
@@ -910,6 +919,8 @@ When you finish a task, say so in one short sentence. If the user says stop or g
     }
 
     @Volatile private var lastScreenSig = ""
+    /** Time until which Vani's own voice is still coming out of the speaker; the microphone is not streamed meanwhile, so the voice is not heard as an interruption. */
+    @Volatile private var playingUntil = 0L
 
     /**
      * The numbered screen list sent back with every tool result and with every local-mode request.
@@ -1096,6 +1107,11 @@ When you finish a task, say so in one short sentence. If the user says stop or g
         local.shutdown(); localMode = false; localShot = null
         micJob?.cancel(); micJob = null
         playQueue.close(); playJob?.cancel(); playJob = null; track = null
+        runCatching {
+            val am = app.getSystemService(android.media.AudioManager::class.java)
+            if (android.os.Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice() else @Suppress("DEPRECATION") { am.isSpeakerphoneOn = false }
+            am.mode = android.media.AudioManager.MODE_NORMAL
+        }
         flushSpeech()
         if (trace.size() >= 2) scope.launch { autoSaveTask(); trace.clear() } else trace.clear()
         endedAt = System.currentTimeMillis()
