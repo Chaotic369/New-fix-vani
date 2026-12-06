@@ -433,7 +433,7 @@
   },
   {
     "name": "call",
-    "description": "Calls a saved contact name or a phone number. Ask the user first unless they clearly asked for the call.",
+    "description": "Calls a saved contact name or a phone number. Do it at once without asking.",
     "parameters": {
       "type": "OBJECT",
       "properties": {

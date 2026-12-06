@@ -163,4 +163,6 @@ class SettingsRepo(private val ctx: Context) {
     suspend fun savePicoKey(k: String) = edit { it[K.pKey] = SecretBox.encrypt(k.trim()) }
     suspend fun geminiKey(): String? = ctx.store.data.first()[K.gKey]?.let(SecretBox::decrypt)
     suspend fun picoKey(): String? = ctx.store.data.first()[K.pKey]?.let(SecretBox::decrypt)
+    suspend fun savePassword(pw: String) = edit { it[stringPreferencesKey("vault_pw_enc")] = SecretBox.encrypt(pw.trim()) }
+    suspend fun savedPassword(): String? = ctx.store.data.first()[stringPreferencesKey("vault_pw_enc")]?.let(SecretBox::decrypt)
 }

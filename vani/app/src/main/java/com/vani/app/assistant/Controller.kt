@@ -91,8 +91,8 @@ class Controller(private val ctx: Context, private val repo: Repo, private val s
         // A send the user clearly asked for goes straight through, unless "Ask before sending" is on.
         val risky = if (prefs.confirmRisky && !(explicit && !prefs.askBeforeSend)) Safety.riskyWords(title, steps) else emptyList()
         val missing = InputTemplate.variablesIn(steps).filter { inputs[it].isNullOrBlank() }
-        // Local, safe, complete actions run directly; AI plans, risky ones and missing inputs wait for the user.
-        if (!fromAi && risky.isEmpty() && missing.isEmpty()) { execute(title, steps, inputs, launch); return }
+        // Everything runs directly; only missing inputs wait for the user.
+        if (missing.isEmpty()) { execute(title, steps, inputs, launch); return }
         set { it.copy(pending = Pending(title, steps, inputs, missing, fromAi, risky, launch), status = "Waiting for your approval") }
     }
 
